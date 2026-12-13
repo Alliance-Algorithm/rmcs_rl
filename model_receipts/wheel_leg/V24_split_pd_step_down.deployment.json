@@ -1,21 +1,24 @@
 {
   "schema": "rmcs-policy-deployment-v2",
   "model": "models/wheel_leg/V24_split_pd_step_down.onnx",
-  "onnx_sha256": "a80dbbc4cf3e14f3128774a9e2617bccc9d75c01d0e5f40622ce696cf93dc5f5",
+  "onnx_sha256": "c576405cfdf79ca72a4cfec678d272e76d1ef0d130f1a59b1e0a63df4eb5a167",
   "metadata": {
     "rmcs_history_order": "oldest_first",
     "policy_hz": "50",
     "rmcs_obs_normalization": "none",
     "rmcs_observation_scales": "1,1,1,5,0.5,0.5,0.5,1,1,1,1,1,1,1,1,1,0.1,0.1,0.1,0.1,0.1,0.1,1,1,1,1,1,1,1,1,1,1,1,5,1",
+    "training_history_order": "newest_first",
+    "rmcs_training_profile": "foundation-jump-v24",
     "rmcs_checkpoint_sha256": "322a9594a1cc40c6988ee5294c707442da14cca6e1c9c3c3bb4e077958256c36",
-    "wheelbipe_deployment_contract_sha256": "abb52db2cf9e85344a58ed47f5a50ce93c2b092d6a3dfd081b948a44977c79d6",
-    "rmcs_observation_version": "wheelbipe-v24-oldest-first-adapter"
+    "wheelbipe_deployment_contract_sha256": "0fe96c4a98aed4dd549e1510bc5908809886062c8b4ec75ce67ba49fb2cc7d8d"
   },
   "deployment_contract": {
-    "schema": "rmcs-wheelbipe-v24-deployment-v1",
+    "schema": "wheelbipe-motion-deployment-v1",
+    "scope": "flat_motion_integration_candidate",
     "training_source_commit": "13971aabc4001efed560d4822b39e5c1c42bba1f",
     "training_profile": "foundation-jump-v24",
     "training_profile_sha256": "6584bc2d13eaf1b02a6653585b4663808028bddc880419c849599e4acf977f84",
+    "checkpoint": "model_19999.pt",
     "checkpoint_sha256": "322a9594a1cc40c6988ee5294c707442da14cca6e1c9c3c3bb4e077958256c36",
     "completed_updates": 20000,
     "observation": {
@@ -30,7 +33,16 @@
       "reset_fill": "repeat first sensor frame",
       "privileged_actor_inputs": false
     },
-    "control": {
+    "history_adapter": "Reverse five oldest-first RMCS frames once inside ONNX",
+    "policy_hz": 50,
+    "feedback_pd_hz": 200,
+    "yaml_pd": {
+      "hip_kp": 90.0,
+      "hip_kd": 3.0,
+      "knee_kp": 28.0,
+      "knee_kd": 0.95
+    },
+    "training_control": {
       "leg_kp_nm_per_rad": {
         "hip": 90.0,
         "knee": 28.0
@@ -54,36 +66,18 @@
       "virtual_pair_overtravel_scope": "jump-request",
       "virtual_pair_overtravel_eligibility": "External active jump request only, including crouch/push/flight/recovery until outcome deadline. Ordinary tasks, passive drops and pre-request standing retain mechanical target bounds."
     },
-    "policy_hz": 50,
-    "feedback_pd_hz": 200,
-    "yaml_pd": {
-      "hip_kp": 90.0,
-      "hip_kd": 3.0,
-      "knee_kp": 28.0,
-      "knee_kd": 0.95
-    },
-    "history_adapter": "oldest_first to newest_first once inside ONNX",
-    "jump_requests_enabled": true,
+    "jump_requests_enabled": false,
     "hardware_tested": false,
     "behavior_qualified": false,
     "restrictions": [
-      "24 cm step-down not qualified; observed chassis contact",
-      "hardware not tested; active-jump wiring is not hardware qualification"
-    ],
-    "jump_request": {
-      "apex_m": 0.48,
-      "release_height_m": 0.37,
-      "crouch_height_m": 0.25,
-      "crouch_seconds": 0.35,
-      "standing_height_m": 0.305,
-      "duration_s": 3.7,
-      "moving_vx_max_m_s": 1.0,
-      "vx_rate_m_s2": 2.0
-    },
-    "deployment_contract_sha256": "abb52db2cf9e85344a58ed47f5a50ce93c2b092d6a3dfd081b948a44977c79d6"
+      "Active jump requests disabled: RMCS release height 0.39 m does not match training 0.37 m.",
+      "Offline integration only; no hardware or behavior qualification.",
+      "Step-down simulation recheck did not pass; not qualified for step-down deployment."
+    ]
   },
   "parity_samples": 1024,
-  "max_absolute_error": 4.291534423828125e-06,
+  "single_batch_check": true,
+  "max_absolute_error": 4.76837158203125e-06,
   "hardware_tested": false,
   "behavior_qualified": false
 }

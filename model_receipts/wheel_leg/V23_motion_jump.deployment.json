@@ -1,0 +1,76 @@
+{
+  "schema": "rmcs-policy-deployment-v2",
+  "model": "models/wheel_leg/V23_motion_jump.onnx",
+  "onnx_sha256": "7afa3417679bbaaab7c2290fd863d95a40a3d32f821f912efdded7ed30906567",
+  "metadata": {
+    "rmcs_history_order": "oldest_first",
+    "policy_hz": "50",
+    "rmcs_obs_normalization": "none",
+    "rmcs_observation_scales": "1,1,1,5,0.5,0.5,0.5,1,1,1,1,1,1,1,1,1,0.1,0.1,0.1,0.1,0.1,0.1,1,1,1,1,1,1,1,1,1,1,1,5,1",
+    "training_history_order": "newest_first",
+    "rmcs_training_profile": "foundation-jump-v23",
+    "rmcs_checkpoint_sha256": "d9be1213263ec76bcd0f0b98c35def7ec2d69c6fd0b9475a72ab00b7ef3e1aa0",
+    "wheelbipe_deployment_contract_sha256": "4c8ab0deb3b5ba0da3ad76481db02f9776af34edf8f9e621b43bb12b2b177f55"
+  },
+  "deployment_contract": {
+    "schema": "wheelbipe-motion-deployment-v1",
+    "scope": "flat_motion_integration_candidate",
+    "training_source_commit": "7cf5e660ef55a3f30f7fd3ff3e1c0a0f8c39f38b",
+    "training_profile": "foundation-jump-v23",
+    "training_profile_sha256": "cd24eede7bf132296322b2c18b2723b13360bfd1e8b512b0f13d803346727e61",
+    "checkpoint": "update_00020000_final.pt",
+    "checkpoint_sha256": "d9be1213263ec76bcd0f0b98c35def7ec2d69c6fd0b9475a72ab00b7ef3e1aa0",
+    "completed_updates": 20000,
+    "observation": {
+      "frame_dim": 35,
+      "history_frames": 5,
+      "history_order": "newest_first",
+      "actor_dim": 175,
+      "critic_dim": 78,
+      "action_dim": 6,
+      "frame_period_s": 0.02,
+      "oldest_frame_age_s": 0.08,
+      "reset_fill": "repeat first sensor frame",
+      "privileged_actor_inputs": false
+    },
+    "history_adapter": "Reverse five oldest-first RMCS frames once inside ONNX",
+    "policy_hz": 50,
+    "feedback_pd_hz": 200,
+    "yaml_pd": {
+      "hip_kp": 80.0,
+      "hip_kd": 1.5,
+      "knee_kp": 80.0,
+      "knee_kd": 1.5
+    },
+    "training_control": {
+      "leg_kp_nm_per_rad": 80,
+      "leg_kd_nm_s_per_rad": 1.5,
+      "virtual_pair_overtravel_rad": 0.2,
+      "tuck_spring_compensation": {
+        "mode": "model",
+        "gain": 0.75,
+        "cap_nm": 16,
+        "error_on_rad": 0.02,
+        "error_full_rad": 0.1,
+        "inward_pd_full_nm": 2
+      },
+      "eligibility": "external active-jump request clock flight interval AND inward target/PD intent; no contact, apex, root state or reward observer",
+      "actual_mechanical_protection": "unchanged 40..110 degree geometry, actual-angle outward torque guard, +/-40Nm motor cap; sum PD and FF before clipping",
+      "scope": "training-side candidate only; RMCS deployment is unchanged and requires the same control contract before export/use",
+      "virtual_pair_overtravel_scope": "jump-request",
+      "virtual_pair_overtravel_eligibility": "External active jump request only, including crouch/push/flight/recovery until outcome deadline. Ordinary tasks, passive drops and pre-request standing retain mechanical target bounds."
+    },
+    "jump_requests_enabled": false,
+    "hardware_tested": false,
+    "behavior_qualified": false,
+    "restrictions": [
+      "Active jump requests disabled: RMCS release height 0.39 m does not match training 0.37 m.",
+      "Offline integration only; no hardware or behavior qualification."
+    ]
+  },
+  "parity_samples": 1024,
+  "single_batch_check": true,
+  "max_absolute_error": 1.1444091796875e-05,
+  "hardware_tested": false,
+  "behavior_qualified": false
+}
