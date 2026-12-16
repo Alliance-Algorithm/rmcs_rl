@@ -26,6 +26,7 @@ void PolicyWorker::submit(
         pending_.sequence = sequence;
         pending_.generation = generation;
         pending_.submitted_at = submitted_at;
+        pending_.submitted_steady_at = Clock::now();
         has_pending_ = true;
     }
     ready_.notify_one();
@@ -61,14 +62,17 @@ void PolicyWorker::run(const std::stop_token& stop) {
             request.sequence = pending_.sequence;
             request.generation = pending_.generation;
             request.submitted_at = pending_.submitted_at;
+            request.submitted_steady_at = pending_.submitted_steady_at;
             has_pending_ = false;
         }
+        request.infer_start_at = Clock::now();
         try {
             model_.run(observation_, action_);
             request.success = true;
         } catch (const std::exception& error) {
             request.error = error.what();
         }
+        request.infer_end_at = Clock::now();
         const std::lock_guard lock{mutex_};
         // A reset invalidates the pending identity, including in-flight failures.
         if (pending_.sequence == 0 || request.generation != pending_.generation)
@@ -78,6 +82,9 @@ void PolicyWorker::run(const std::stop_token& stop) {
         result_.sequence = request.sequence;
         result_.generation = request.generation;
         result_.submitted_at = request.submitted_at;
+        result_.submitted_steady_at = request.submitted_steady_at;
+        result_.infer_start_at = request.infer_start_at;
+        result_.infer_end_at = request.infer_end_at;
         result_.success = request.success;
         result_.error = std::move(request.error);
         result_.action.assign(action_.begin(), action_.end());

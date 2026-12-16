@@ -23,6 +23,9 @@ public:
     struct Result {
         std::uint64_t sequence = 0, generation = 0;
         Clock::time_point submitted_at{};
+        Clock::time_point submitted_steady_at{};
+        Clock::time_point infer_start_at{};
+        Clock::time_point infer_end_at{};
         bool success = false;
         std::string error;
         std::vector<double> action;

@@ -77,6 +77,16 @@ public:
             rl_base_ + "/policy_rate", policy_rate_output_, policy_rate_);
         action_publisher_->register_output(
             rl_base_ + "/model_metadata", model_metadata_, worker_.metadata());
+        action_publisher_->register_output(
+            rl_base_ + "/diag/obs_scheduled_ns", diag_obs_scheduled_ns_, std::uint64_t{0});
+        action_publisher_->register_output(
+            rl_base_ + "/diag/submitted_steady_ns", diag_submitted_steady_ns_, std::uint64_t{0});
+        action_publisher_->register_output(
+            rl_base_ + "/diag/infer_start_steady_ns", diag_infer_start_steady_ns_, std::uint64_t{0});
+        action_publisher_->register_output(
+            rl_base_ + "/diag/infer_end_steady_ns", diag_infer_end_steady_ns_, std::uint64_t{0});
+        action_publisher_->register_output(
+            rl_base_ + "/diag/published_steady_ns", diag_published_steady_ns_, std::uint64_t{0});
 
         frame_.resize(observation_.frame_size());
         register_output(
@@ -162,6 +172,11 @@ private:
             if (action_.sequence != *action_sequence_) {
                 actions_.normalize(action_.action, normalized_);
                 action_delay_.store(action_.sequence, normalized_);
+                *diag_obs_scheduled_ns_ = steady_ns(action_.submitted_at);
+                *diag_submitted_steady_ns_ = steady_ns(action_.submitted_steady_at);
+                *diag_infer_start_steady_ns_ = steady_ns(action_.infer_start_at);
+                *diag_infer_end_steady_ns_ = steady_ns(action_.infer_end_at);
+                *diag_published_steady_ns_ = steady_ns(PolicyWorker::Clock::now());
             }
             actions_.publish(action_.action);
         } else {
@@ -234,6 +249,9 @@ private:
         action_ready_ = false;
         action_.sequence = action_.generation = 0;
         action_.submitted_at = {};
+        action_.submitted_steady_at = {};
+        action_.infer_start_at = {};
+        action_.infer_end_at = {};
         action_.success = false;
         action_.error.clear();
         std::ranges::fill(action_.action, 0.);
@@ -245,6 +263,16 @@ private:
         *submitted_sequence_ = 0;
         *valid_ = false;
         *action_sequence_ = 0;
+        *diag_obs_scheduled_ns_ = 0;
+        *diag_submitted_steady_ns_ = 0;
+        *diag_infer_start_steady_ns_ = 0;
+        *diag_infer_end_steady_ns_ = 0;
+        *diag_published_steady_ns_ = 0;
+    }
+
+    static std::uint64_t steady_ns(PolicyWorker::Clock::time_point tp) noexcept {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count());
     }
 
     std::string model_path() const {
@@ -280,6 +308,8 @@ private:
     OutputInterface<std::map<std::string, std::string>> model_metadata_;
     OutputInterface<std::vector<double>> observation_values_;
     OutputInterface<std::size_t> submitted_sequence_;
+    OutputInterface<std::uint64_t> diag_obs_scheduled_ns_, diag_submitted_steady_ns_,
+        diag_infer_start_steady_ns_, diag_infer_end_steady_ns_, diag_published_steady_ns_;
 
     PolicyActions actions_;
     ObservationBuilder observation_;
