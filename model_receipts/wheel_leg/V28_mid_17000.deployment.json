@@ -1,0 +1,156 @@
+{
+  "schema": "rmcs-policy-deployment-v2",
+  "model": "/home/noir/Documents/workspace/isaac_wheeled_rl_train/.gemini/artifacts/v28_mid_export_17000/V28_mid_17000.onnx",
+  "onnx_sha256": "769bb644247b8acd55076e0da2310a54884a4aca501f29fa46df3f57ea49ac54",
+  "metadata": {
+    "rmcs_history_order": "oldest_first",
+    "training_history_order": "newest_first",
+    "rmcs_training_profile": "foundation-jump-v28",
+    "rmcs_obs_normalization": "none",
+    "policy_hz": "50",
+    "rmcs_observation_scales": "1,1,1,5,0.5,0.5,0.5,1,1,1,1,1,1,1,1,1,0.1,0.1,0.1,0.1,0.1,0.1,1,1,1,1,1,1,1,1,1,1,1,5,1",
+    "wheelbipe_deployment_contract_sha256": "21fd9653d18ef8ddb316d5dfc0b1970aa6ce29bbfe13fd559c83acf1a1712167",
+    "rmcs_observation_contract_sha256": "2082e976f1d654de0e2cc439dfcf75eef646b71a4fcf47fdfcb8890843c4e40e",
+    "rmcs_observation_version": "wheelbipe-v28-coupled-real2sim-rmcs-oldest-first-adapter",
+    "rmcs_checkpoint_sha256": "c3ff8ade5115f01e2bbb483365aec06694c9b40e52a87a4d56a83ec4c8ba1d73",
+    "pilot": "true"
+  },
+  "deployment_contract": {
+    "schema": "wheelbipe-v28-deployment-v1",
+    "scope": "mid_training_diagnostic_pilot",
+    "training_profile": "foundation-jump-v28",
+    "training_profile_sha256": "826a0338432ebcbf783ea7b01b9927f03ec93ffd7759e3c61a4aff12cb314a4c",
+    "training_source_snapshot_sha256": "d1153b6775b0644450b8c86873f544792a69db0f8309177464eade890e85e0ca",
+    "training_asset_manifest_sha256": "6f6c8ec5b4ec6b4345670a272a1e162111b369013a8f07dd1ed17254a5edb9b2",
+    "checkpoint": "/home/noir/Documents/workspace/isaac_wheeled_rl_train/.gemini/artifacts/v28_formal_20261217_071731/session/attempts/0001-55aecadb7f88/train/model_17000.pt",
+    "checkpoint_sha256": "c3ff8ade5115f01e2bbb483365aec06694c9b40e52a87a4d56a83ec4c8ba1d73",
+    "checkpoint_update": 17000,
+    "training_total_updates": 25000,
+    "observation_version": "wheelbipe-v28-coupled-real2sim-rmcs-oldest-first-adapter",
+    "observation": {
+      "size": 175,
+      "action_size": 6,
+      "normalization": "none",
+      "joint_select": [
+        0,
+        2,
+        1,
+        3,
+        4,
+        5
+      ],
+      "order": [
+        "command",
+        "height",
+        "gyro",
+        "gravity",
+        "position",
+        "velocity",
+        "previous_action",
+        "auxiliary"
+      ],
+      "jump_context": "ordinary only in initial RMCS profile; jump_pd_schedule & tuck_spring_compensation required before hardware jumping",
+      "command_inputs": "flat motion commands and height",
+      "history_frames": 5,
+      "frame_size": 35,
+      "history_order": "oldest_first",
+      "training_history_order": "newest_first",
+      "history_adapter": "ONNX reverses five frames before actor",
+      "frame_period_s": 0.02,
+      "reset_fill": "repeat first sensor frame",
+      "scales": [
+        1.0,
+        1.0,
+        1.0,
+        5.0,
+        0.5,
+        0.5,
+        0.5,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        5.0,
+        1.0
+      ],
+      "scale_scope": "each 35D sensor frame before history stacking; exactly once"
+    },
+    "observation_contract_sha256": "2082e976f1d654de0e2cc439dfcf75eef646b71a4fcf47fdfcb8890843c4e40e",
+    "policy_hz": 50,
+    "feedback_pd_hz": 200,
+    "native_training_physics_hz": 200,
+    "leg_action_scale": 0.5,
+    "wheel_action_scale": 10.0,
+    "wheel_target_limit_rad_s": 90.0,
+    "leg_kp_Nm_per_rad": [
+      40.0,
+      45.0
+    ],
+    "leg_kd_Nm_per_rad_s": [
+      1.8,
+      1.8
+    ],
+    "jump_pd_schedule": {
+      "base_kp": [
+        40.0,
+        45.0
+      ],
+      "base_kd": [
+        1.7999999523162842,
+        1.7999999523162842
+      ],
+      "jump_kp": [
+        65.0,
+        60.0
+      ],
+      "jump_kd": [
+        2.200000047683716,
+        1.7999999523162842
+      ],
+      "ramp_up_s": 0.1,
+      "ramp_down_s": 0.2
+    },
+    "tuck_spring_compensation": {
+      "mode": "model",
+      "gain": 0.9,
+      "cap_nm": 18.0,
+      "error_on_rad": 0.02,
+      "error_full_rad": 0.1,
+      "inward_pd_full_nm": 2.0
+    },
+    "gas_cancellation_feedforward": false,
+    "jump_requests_enabled": false,
+    "pilot": true,
+    "behavior_qualified": false,
+    "hardware_tested": false,
+    "deployment_contract_sha256": "21fd9653d18ef8ddb316d5dfc0b1970aa6ce29bbfe13fd559c83acf1a1712167"
+  },
+  "parity_samples": 1024,
+  "max_absolute_error": 4.76837158203125e-06,
+  "history_adapter_bitwise_parity_samples": 1024,
+  "pilot": true,
+  "behavior_qualified": false,
+  "hardware_tested": false
+}
