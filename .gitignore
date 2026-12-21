@@ -19,8 +19,6 @@ compile_commands.json
 .claude/
 .mimo/
 .dsh/
-CLAUDE.md
-AGENTS.md
 
 # Python and local mirror recordings
 __pycache__/
