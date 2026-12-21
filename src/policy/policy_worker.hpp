@@ -38,6 +38,7 @@ public:
         std::span<const double> observation, std::uint64_t sequence, std::uint64_t generation,
         Clock::time_point submitted_at);
     bool try_take(Result& result);
+    void invalidate();
     void reset();
 
 private:
