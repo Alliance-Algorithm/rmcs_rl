@@ -1,0 +1,173 @@
+# rmcs_rl 组件配置参考
+
+rmcs_executor:
+  ros__parameters:
+    # 执行器更新频率（Hz）；必须能整除 policy_rate
+    update_rate: 1000.0
+    # 执行器时钟模式：默认 realtime（实车）；stepped 用于 PipeFeedback 步进仿真
+    clock: realtime
+    components:
+      # 通用强化学习策略桥：读取观测、组装历史、进程内 CPU 推理并发布动作
+      - rmcs_rl::RlBridge -> rl_bridge
+
+      # 可选：通用状态镜像发布器（按 YAML 选择接口发布 ROS 消息，不依赖 RL 桥）
+      # - rmcs_rl::StateMirror -> state_mirror
+
+      # 可选：通用管道仿真反馈桥（仅仿真使用，搭配 clock: stepped）
+      # - rmcs_rl::PipeFeedback -> pipe_feedback
+
+rl_bridge:
+  ros__parameters:
+    # RL 状态输出前缀，会导出 <rl_base>/valid、/healthy、/action_seq、
+    # /policy_rate、/model_metadata、/observation、/observation_sequence
+    rl_base: /rl
+
+    # ONNX 模型路径：相对 rmcs_rl share 目录的路径，或绝对路径
+    rl_model_path: models/<车名>/V<代次>_<说明>.onnx
+
+    # 策略推理频率（Hz）；必须整除 update_rate，且 >= history_rate
+    policy_rate: 50.0
+
+    # 历史帧推进频率（Hz）；可选，缺省等于 policy_rate
+    # 必须整除 policy_rate，且 0 < history_rate <= policy_rate <= update_rate
+    history_rate: 50.0
+
+    # 输入模型的历史帧数 T；模型输入形状支持 [T*F]、[1, T*F]、[1, T, F]
+    history_length: 5
+
+    # 动作有效时长（秒），自提交观测时刻算起；超时后 valid=false 并输出 NaN
+    max_action_age: 0.06
+
+    # 必选 bool 使能接口；使能变化时清空历史与当前动作
+    enable_interface: /controller/enable
+
+    # 必选 std::size_t 复位计数接口；变化时复位会话并清除推理异常闭锁
+    reset_interface: /controller/reset_count
+
+    # 可选 bool 保持零输出接口；为真时有效动作与 /raw 均输出 0，切换时复位会话
+    # flat_hold_interface: /controller/flat_hold
+
+    # 可选 std::size_t 观测帧序号接口；配置后由上游新序号触发推理，0 清空会话
+    # observation_frame_sequence_interface: /rl/features/frame_sequence
+
+    # 可选 std::size_t 观测会话计数接口；须同时配置帧序号，变化时作废旧推理
+    # observation_epoch_interface: /rl/features/epoch
+
+    # 可选：启动时逐键严格比较模型自定义元数据（字符串必须完全相等）
+    expected_metadata:
+      policy_hz: "50"
+      rmcs_history_order: oldest_first
+      rmcs_obs_normalization: none
+
+    # 观测项定义；order 指定单帧拼接顺序，每项处理顺序为：
+    # 精度舍入（precision）-> 源裁剪（source_clip）-> 缩放（scale）-> 输出裁剪（clip）
+    observations:
+      order: [command, gyro, previous_action]
+
+      # type 支持：scalar（默认，double）、vector3（Vector3d / DirectionVector）、
+      # array（std::vector<double>，需指定 size）、scalars（多个 double）、previous_action
+      command:
+        # 上游源接口路径；多个观测项可复用同一路径
+        source: /controller/command
+        type: vector3
+        # 数值舍入精度：float64（默认）或 float32
+        precision: float32
+        # 输出裁剪范围 [lower, upper]
+        clip: [-10.0, 10.0]
+
+      gyro:
+        source: /imu/gyro
+        type: vector3
+        precision: float32
+        # 缩放前裁剪范围 [lower, upper]
+        source_clip: [-100.0, 100.0]
+        # 确定性特征缩放系数；模型若声明 rmcs_observation_scales 会逐项校验
+        scale: 0.5
+
+      # 若 type 为 array，可通过 size 指定源数组长度，并用 select 抽取/重排下标
+      # joint_pos:
+      #   source: /controller/joint_position
+      #   type: array
+      #   size: 6
+      #   select: [0, 2, 1, 3, 4, 5]
+      #   precision: float32
+      #   scale: 1.0
+
+      # 若 type 为 scalars，用 sources 按列表顺序读取多个 double 接口
+      # extra:
+      #   type: scalars
+      #   sources: [/controller/a, /controller/b]
+
+      # 桥内上一帧已发布动作（宽度等于 actions.order 长度，无外部源）
+      previous_action:
+        type: previous_action
+        clip: [-1.0, 1.0]
+
+    # 动作输出定义；order 指定网络输出顺序
+    actions:
+      order: [left, right]
+
+      left:
+        # 动作输出接口路径；同时导出 <output>/raw 保存缩放前的网络原始输出
+        output: /rl/action/left
+        # 动作缩放系数，默认 1.0
+        scale: 0.5
+        # 缩放后动作的裁剪范围 [lower, upper]
+        clip: [-10.0, 10.0]
+
+      right:
+        output: /rl/action/right
+        scale: 0.5
+        clip: [-10.0, 10.0]
+
+state_mirror:
+  ros__parameters:
+    # ROS 话题绝对前缀，末尾不带 '/'
+    topic_prefix: /vehicle/telemetry
+    # 同一周期内所有消息共用的 frame_id
+    frame_id: base_link
+    # 发布频率（Hz），由执行器 tick 分频得到，范围 (0, update_rate]
+    rate: 100.0
+    # 可选：关节快照配置；整个 joints 块可省略
+    joints:
+      order: [drive]
+      drive:
+        # 关节角度接口（double，rad）
+        position: /drive/angle
+        # 关节角速度接口（double，rad/s）
+        velocity: /drive/velocity
+        # 可选：单调时钟接收时刻接口（std::uint64_t，ns），用于计算反馈年龄
+        stamp: /drive/received_ns
+    # 可选：IMU 快照配置；整个 imu 块可省略
+    imu:
+      orientation: /imu/quaternion
+      angular_velocity: /imu/gyro
+      stamp: /imu/received_ns
+    # 可选：Vector3Stamped 话题后缀与来源接口映射
+    vectors:
+      order: [projected_gravity]
+      projected_gravity: /state/gravity
+    # 可选：写入 diagnostics 的接口路径，键名为 <group>/<key>
+    values:
+      control:
+        enabled: /control/enable
+    # 可选：写入 diagnostics 的字符串常量，键名为 <group>/<key>
+    constants:
+      coordinate: hardware_output_shaft
+
+pipe_feedback:
+  ros__parameters:
+    # 从 stdin 读取 JSON 并发布的仿真反馈接口；order 必须非空
+    outputs:
+      order: [position]
+      position:
+        # 接口路径
+        path: /simulation/position
+        # 支持：double、bool、int、uint64、vector3、direction_vector、
+        # quaternion_wxyz、array（std::vector<double>）、chassis_mode
+        type: double
+        # 首帧到达前的初始值
+        initial: 0.0
+    # 每个步进周期结束时从组件读取并写入 stdout JSON 的接口列表
+    inputs:
+      - /simulation/position
