@@ -40,6 +40,12 @@ bool PolicyWorker::try_take(Result& result) {
     return true;
 }
 
+void PolicyWorker::invalidate() {
+    const std::lock_guard lock{mutex_};
+    pending_.sequence = 0;
+    has_pending_ = has_result_ = false;
+}
+
 void PolicyWorker::reset() {
     {
         const std::lock_guard lock{mutex_};

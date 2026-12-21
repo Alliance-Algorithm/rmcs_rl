@@ -55,8 +55,10 @@ public:
         register_input(reset_interface, reset_count_);
         const auto frame_interface =
             node::param_or("observation_frame_sequence_interface", std::string{});
-        if (!frame_interface.empty())
+        if (!frame_interface.empty()) {
+            has_frame_sequence_ = true;
             register_input(frame_interface, frame_sequence_);
+        }
         const auto epoch_interface = node::param_or("observation_epoch_interface", std::string{});
         if (!epoch_interface.empty()) {
             if (frame_interface.empty())
@@ -121,7 +123,9 @@ public:
             last_observation_epoch_ = *observation_epoch_;
             reset();
         }
-        if (frame_sequence_.ready()) {
+        if (has_frame_sequence_) {
+            if (!frame_sequence_.ready())
+                return;
             const auto sequence = *frame_sequence_;
             if (sequence == 0) {
                 if (last_frame_sequence_ != 0)
@@ -231,6 +235,7 @@ private:
 
     void invalidate_session() {
         ++generation_;
+        worker_.invalidate();
         action_ready_ = false;
         action_.sequence = action_.generation = 0;
         action_.submitted_at = {};
@@ -291,7 +296,8 @@ private:
     PolicyWorker::Result action_, result_buffer_;
     std::uint64_t generation_ = 0, observation_sequence_ = 0;
     std::size_t last_reset_count_ = 0, last_frame_sequence_ = 0, last_observation_epoch_ = 0;
-    bool last_enable_ = false, action_ready_ = false, last_hold_ = false;
+    bool last_enable_ = false, action_ready_ = false, last_hold_ = false,
+         has_frame_sequence_ = false;
 };
 
 } // namespace rmcs_rl

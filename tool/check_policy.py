@@ -7,9 +7,11 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 PACKAGE = Path(__file__).resolve().parents[1]
+SCALE_TOKEN = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?')
 
 
 def load_block(config, component):
@@ -85,7 +87,10 @@ def check_metadata(model, block):
     errors = []
     if 'rmcs_observation_scales' in metadata:
         try:
-            expected_scales = [float(v) for v in metadata['rmcs_observation_scales'].split(',')]
+            tokens = metadata['rmcs_observation_scales'].split(',')
+            if any(SCALE_TOKEN.fullmatch(token) is None for token in tokens):
+                raise ValueError()
+            expected_scales = [float(v) for v in tokens]
             configured = [float(block['observations'][term['name']].get('scale', 1.))
                           for term in frame_layout(block) for _ in range(term['size'])]
             if expected_scales != configured or not all(math.isfinite(v) for v in expected_scales):

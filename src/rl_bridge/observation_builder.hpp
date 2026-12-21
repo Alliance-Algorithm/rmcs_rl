@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -58,6 +59,8 @@ public:
             for (std::size_t i = 0; i < term.size; ++i) {
                 if (!std::getline(stream, token, ','))
                     throw std::invalid_argument("Model observation scale width mismatch");
+                if (token.empty() || std::isspace(static_cast<unsigned char>(token.front())))
+                    throw std::invalid_argument("Malformed model observation scales");
                 std::size_t consumed = 0;
                 const double value = std::stod(token, &consumed);
                 if (consumed != token.size() || !std::isfinite(value) || value != term.scale)
