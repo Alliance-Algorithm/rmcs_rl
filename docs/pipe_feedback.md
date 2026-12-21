@@ -31,6 +31,7 @@ pipe_feedback:
 | `vector3` | `Eigen::Vector3d` | `[x, y, z]` |
 | `direction_vector` | `BaseLink::DirectionVector` | `[x, y, z]` |
 | `quaternion_wxyz` | `Eigen::Quaterniond` | `[w, x, y, z]` |
+| `array` | `std::vector<double>` | `[v0, v1, ...]` |
 | `chassis_mode` | `rmcs_msgs::ChassisMode` | 整数 |
 
 启动时输出 `{"ready":true}`。之后每行输入一个对象：键为配置的接口路径，值覆盖对应反馈；省略的接口保留上一值。`ticks` 是可选的正整数，缺省为 1。例：
