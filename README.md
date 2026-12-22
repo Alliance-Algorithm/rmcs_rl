@@ -6,10 +6,10 @@ RMCS 强化学习策略部署包。以 RMCS Component 的形式运行，从接�
 ## 特性
 
 - **车型无关**：组件中没有车型相关的接口名或常量，观测和动作映射全部由 YAML 描述，多种车型共用同一套代码。
-- **模型合同校验**：模型通过 ONNX 元数据声明频率、历史顺序、归一化和观测缩放，启动时与配置
-  逐项核对，不一致则拒绝启动。
-- **实时安全**：推理在独立 worker 线程中运行，不阻塞执行器主循环；过期、复位前或推理失败的
-  动作不会被发布。
+- **模型合同校验**：启动时检查模型输入输出形状、配置指定的 `expected_metadata`、模型声明的
+  `policy_hz` 和观测缩放，以及归一化和裁剪参数。部署配置中的观测顺序必须与训练合同一致。
+- **异步推理**：推理在独立 worker 线程中运行，观测提交和结果取回均尝试非阻塞加锁；过期、
+  复位前或推理失败的动作不会被发布。
 - **部署可追溯**：每个模型附带部署回执，记录模型哈希、训练检查点和观测合同，可离线复核。
 
 ## 快速开始
@@ -27,8 +27,10 @@ ONNX Runtime 1.20.0 由 CMake 在首次构建时下载并按固定 SHA-256 校�
 
 ```sh
 ./tool/install_rl_deps.sh local          # 本机安装
-./tool/install_rl_deps.sh remote [host]  # 安装到远端主机
+./tool/install_rl_deps.sh remote         # 安装到默认远端主机
 ```
+
+指定远端主机时，在 `remote` 后传入主机名。
 
 ### 组件一览
 
@@ -68,6 +70,7 @@ rl_bridge:
 ```sh
 set-robot <配置名>
 launch-rmcs
+```
 
 ### 接入策略桥
 
@@ -95,12 +98,16 @@ launch-rmcs
 3. **离线校验**：
 
    ```sh
-   python3 tool/check_policy.py --config <车型配置.yaml> [--component rl_bridge] \
-       [--model <模型.onnx>] [--receipt <回执.json>]
+   python3 tool/check_policy.py --config "$CONFIG" --model "$MODEL" \
+       --deployment-receipt "$DEPLOYMENT_RECEIPT"
    ```
 
-   检查频率整除关系、观测宽度与选择、float32 输入输出形状、元数据、归一化与裁剪，并运行
-   256 次 CPU 推理。只依赖 `pyyaml`、`onnx`、`onnxruntime`、`numpy`，无需 ROS。
+   将 `CONFIG`、`MODEL` 和 `DEPLOYMENT_RECEIPT` 分别设为车型配置、ONNX 模型和已有部署回执的路径。
+   `--deployment-receipt` 验证回执格式、模型路径、SHA-256 和 ONNX 元数据；可选的 `--receipt`
+   用于向尚不存在的文件写入检查回执。`--component` 默认是 `rl_bridge`，省略 `--model` 时使用配置中的模型。
+
+   工具还检查频率整除关系、策略频率与模型 `policy_hz` 的一致性、观测宽度与选择、float32 输入输出形状、
+   元数据、归一化与裁剪，并运行 256 次 CPU 推理。只依赖 `pyyaml`、`onnx`、`onnxruntime`、`numpy`，无需 ROS。
 4. **仿真验证**：用 `PipeFeedback` 接入外部仿真器做 sim2sim 回放。
 5. **实车**：在车型配置中切换 `rl_model_path`，先低速、可急停条件下确认行为。
 
@@ -131,15 +138,18 @@ flowchart LR
 `RlBridge` 拆成两个在执行器中独立排序的组件：
 
 - **主组件**排在观测生产者之后。每个策略周期读取观测，依次做精度舍入、源裁剪、缩放和输出
-  裁剪，拼成一帧写入历史，再把完整历史提交给 worker。
+  裁剪，按历史采样周期推进历史，再尝试将完整历史提交给 worker。锁竞争时跳过本次推理提交，
+  仅在成功提交后记录观测序号与动作延迟。
 - **动作 partner** 排在动作消费者之前。每个执行器周期取回最新推理结果，检查会话代次、动作年龄、
   worker 健康和数值有限性，合格才发布，否则输出 NaN 与 `valid = false`。
 
-推理本身在 `PolicyWorker` 的独立线程中进行，主循环只做非阻塞的提交与取回。
+推理本身在 `PolicyWorker` 的独立线程中进行，`try_submit` 和 `try_take` 获取锁失败时直接返回。
+会话失效与复位仍通过互斥锁同步。
 
 ### 时序与安全设计
 
-- **频率对齐**：执行器、策略与历史频率必须逐级整除，启动时检查；默认在执行器相位
+- **频率对齐**：执行器、策略与历史频率必须逐级整除，存在 `policy_hz` 元数据时必须与 `policy_rate`
+  一致；默认在执行器相位
   `update_count % (update_rate / policy_rate) == 0` 时采样。
 - **会话代次**：使能切换、复位、帧序号归零或观测失效都会递增代次，旧代次的推理结果即使稍后
   返回也不会被发布。
