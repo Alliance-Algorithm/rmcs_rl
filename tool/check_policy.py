@@ -159,6 +159,23 @@ def generic_path(path):
     return 'RMCS:' + path.relative_to(root).as_posix()
 
 
+def check_deployment_receipt(path, model_path, model):
+    receipt = json.loads(path.read_text())
+    if not isinstance(receipt, dict) or receipt.get('schema') != 'rmcs-policy-deployment-v2':
+        raise ValueError('unsupported deployment receipt schema')
+    try:
+        relative_model = model_path.resolve().relative_to(PACKAGE).as_posix()
+    except ValueError as error:
+        raise ValueError('deployment receipt model must be inside the rmcs_rl package') from error
+    if receipt.get('model') != relative_model:
+        raise ValueError('deployment receipt model path mismatch')
+    if receipt.get('onnx_sha256') != hashlib.sha256(model_path.read_bytes()).hexdigest():
+        raise ValueError('deployment receipt model SHA-256 mismatch')
+    metadata = {entry.key: entry.value for entry in model.metadata_props}
+    if not metadata or receipt.get('metadata') != metadata:
+        raise ValueError('deployment receipt model metadata mismatch')
+
+
 def write_receipt(path, model, config, component, block, rates, layout, metadata, samples):
     receipt = dict(schema='rmcs-policy-check-v1',
         model=dict(path=generic_path(model), sha256=hashlib.sha256(Path(model).read_bytes()).hexdigest()),
@@ -175,7 +192,8 @@ def main():
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--component', default='rl_bridge')
     parser.add_argument('--model', type=Path)
-    parser.add_argument('--receipt', type=Path)
+    parser.add_argument('--deployment-receipt', type=Path, help='existing deployment receipt to verify')
+    parser.add_argument('--receipt', type=Path, help='new policy check receipt output path')
     args = parser.parse_args()
     try:
         import onnx
@@ -208,6 +226,8 @@ def main():
                     errors.extend(str(error).splitlines())
         if errors:
             raise ValueError('\n'.join(errors))
+        if args.deployment_receipt is not None:
+            check_deployment_receipt(args.deployment_receipt, model_path, model)
         samples = check_inference(model, block)
         if args.receipt:
             write_receipt(args.receipt, model_path, args.config, args.component, block, rates, layout,
