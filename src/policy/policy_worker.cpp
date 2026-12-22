@@ -17,11 +17,13 @@ PolicyWorker::PolicyWorker(
     thread_ = std::jthread{[this](const std::stop_token& stop) { run(stop); }};
 }
 
-void PolicyWorker::submit(
+bool PolicyWorker::try_submit(
     std::span<const double> observation, std::uint64_t sequence, std::uint64_t generation,
     Clock::time_point submitted_at) {
     {
-        const std::lock_guard lock{mutex_};
+        const std::unique_lock lock{mutex_, std::try_to_lock};
+        if (!lock.owns_lock())
+            return false;
         std::ranges::copy(observation, pending_observation_.begin());
         pending_.sequence = sequence;
         pending_.generation = generation;
@@ -29,6 +31,7 @@ void PolicyWorker::submit(
         has_pending_ = true;
     }
     ready_.notify_one();
+    return true;
 }
 
 bool PolicyWorker::try_take(Result& result) {
