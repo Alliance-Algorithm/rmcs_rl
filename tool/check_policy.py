@@ -159,7 +159,7 @@ def generic_path(path):
     return 'RMCS:' + path.relative_to(root).as_posix()
 
 
-def check_deployment_receipt(path, model_path, model):
+def check_deployment_receipt(path, model_path, model, model_sha256):
     receipt = json.loads(path.read_text())
     if not isinstance(receipt, dict) or receipt.get('schema') != 'rmcs-policy-deployment-v2':
         raise ValueError('unsupported deployment receipt schema')
@@ -169,16 +169,16 @@ def check_deployment_receipt(path, model_path, model):
         raise ValueError('deployment receipt model must be inside the rmcs_rl package') from error
     if receipt.get('model') != relative_model:
         raise ValueError('deployment receipt model path mismatch')
-    if receipt.get('onnx_sha256') != hashlib.sha256(model_path.read_bytes()).hexdigest():
+    if receipt.get('onnx_sha256') != model_sha256:
         raise ValueError('deployment receipt model SHA-256 mismatch')
     metadata = {entry.key: entry.value for entry in model.metadata_props}
     if not metadata or receipt.get('metadata') != metadata:
         raise ValueError('deployment receipt model metadata mismatch')
 
 
-def write_receipt(path, model, config, component, block, rates, layout, metadata, samples):
+def write_receipt(path, model_path, model_sha256, config, component, block, rates, layout, metadata, samples):
     receipt = dict(schema='rmcs-policy-check-v1',
-        model=dict(path=generic_path(model), sha256=hashlib.sha256(Path(model).read_bytes()).hexdigest()),
+        model=dict(path=generic_path(model_path), sha256=model_sha256),
         config=dict(path=generic_path(config), component=component,
                     block_sha256=hashlib.sha256(json.dumps(block, sort_keys=True, separators=(',', ':')).encode()).hexdigest()),
         rates=rates, shape=dict(history_length=block['history_length'], frame_size=sum(t['size'] for t in layout),
@@ -216,7 +216,10 @@ def main():
         if not model_path.is_file():
             errors.append('model file is missing: ' + str(model_path))
         else:
-            model = onnx.load(str(model_path))
+            model_bytes = model_path.read_bytes()
+            model_sha256 = hashlib.sha256(model_bytes).hexdigest()
+            model = onnx.load_model_from_string(model_bytes)
+            onnx.external_data_helper.load_external_data_for_model(model, str(model_path.parent))
         if model is not None and layout is not None:
             for check in (lambda: check_model(model, block, sum(t['size'] for t in layout), block['history_length']),
                           lambda: check_metadata(model, block)):
@@ -227,10 +230,10 @@ def main():
         if errors:
             raise ValueError('\n'.join(errors))
         if args.deployment_receipt is not None:
-            check_deployment_receipt(args.deployment_receipt, model_path, model)
+            check_deployment_receipt(args.deployment_receipt, model_path, model, model_sha256)
         samples = check_inference(model, block)
         if args.receipt:
-            write_receipt(args.receipt, model_path, args.config, args.component, block, rates, layout,
+            write_receipt(args.receipt, model_path, model_sha256, args.config, args.component, block, rates, layout,
                           check_metadata(model, block), samples)
         print(f'Policy check passed: obs={block["history_length"]}x{sum(t["size"] for t in layout)} '
               f'action={len(block["actions"]["order"])} policy={rates["policy"]:g} Hz history={rates["history"]:g} Hz; {samples} samples')
