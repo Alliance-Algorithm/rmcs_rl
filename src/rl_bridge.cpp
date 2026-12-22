@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,18 @@ public:
               load_expected_metadata(*this)) {
         node::param("rl_base", rl_base_);
         node::param("policy_rate", policy_rate_);
+        if (const auto found = worker_.metadata().find("policy_hz");
+            found != worker_.metadata().end()) {
+            std::string_view text{found->second};
+            if (text.starts_with('+'))
+                text.remove_prefix(1);
+            double model_rate = 0.;
+            const auto [end, error] =
+                std::from_chars(text.data(), text.data() + text.size(), model_rate);
+            if (error != std::errc{} || end != text.data() + text.size()
+                || !std::isfinite(model_rate) || model_rate <= 0. || model_rate != policy_rate_)
+                throw std::invalid_argument("model policy_hz does not match policy_rate");
+        }
         history_rate_ = node::param_or("history_rate", policy_rate_);
         node::param("max_action_age", max_action_age_);
         std::string enable_interface, reset_interface;
@@ -191,10 +205,12 @@ private:
             history_.append(frame_);
             last_history_tick_ = tick;
         }
+        if (!worker_.try_submit(
+                history_.values(), observation_sequence_ + 1, generation_, *timestamp_))
+            return;
         action_delay_.mark_submission(++observation_sequence_, tick);
         std::ranges::copy(history_.values(), observation_values_->begin());
         *submitted_sequence_ = observation_sequence_;
-        worker_.submit(history_.values(), observation_sequence_, generation_, *timestamp_);
     }
 
     void receive_result() {
