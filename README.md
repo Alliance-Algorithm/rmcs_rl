@@ -1,147 +1,186 @@
 # rmcs_rl
 
-通用 RMCS 强化学习策略桥。`rmcs_rl::RlBridge` 从组件接口读取观测、组装历史帧，在进程内的单个 CPU worker 运行 ONNX 策略，再由动作 partner 发布结果。车型的状态估计、命令生成和执行器控制由对应组件负责。
+RMCS 强化学习策略部署包。以 RMCS Component 的形式运行，从接口读取观测、组装历史帧，在进程内
+运行 ONNX 策略，再把动作写回接口交给车型控制器执行。
 
-在已配置依赖的 RMCS 工作区中构建：
+## 特性
+
+- **车型无关**：组件中没有车型相关的接口名或常量，观测和动作映射全部由 YAML 描述，多种车型共用同一套代码。
+- **模型合同校验**：启动时检查模型输入输出形状、配置指定的 `expected_metadata`、模型声明的
+  `policy_hz` 和观测缩放，以及归一化和裁剪参数。部署配置中的观测顺序必须与训练合同一致。
+- **异步推理**：推理在独立 worker 线程中运行，观测提交和结果取回均尝试非阻塞加锁；过期、
+  复位前或推理失败的动作不会被发布。
+- **部署可追溯**：每个模型附带部署回执，记录模型哈希、训练检查点和观测合同，可离线复核。
+
+## 快速开始
+
+### 项目构建
+
+本包位于 RMCS 工作空间的 `rmcs_ws/src/` 下，先保证 `rmcs_executor` 等依赖已正确构建，然后：
 
 ```sh
-bash .script/build-rmcs --packages-select rmcs_rl
+build-rmcs --packages-select rmcs_rl
 ```
 
-ONNX Runtime 1.20.0 由 CMake 按固定 SHA-256 下载。模型输入支持 `[N]`、`[1, N]`、`[1, T, F]`，其中 `T = history_length`、`F` 由观测项计算，`N = T × F`。模型输入和输出使用 float32。
+ONNX Runtime 1.20.0 由 CMake 在首次构建时下载并按固定 SHA-256 校验，无需手动安装。
+如需在机器人或其他主机上准备 ONNX Runtime 运行库，可使用：
 
-## 参数
+```sh
+./tool/install_rl_deps.sh local          # 本机安装
+./tool/install_rl_deps.sh remote         # 安装到默认远端主机
+```
 
-| 参数 | 必填 | 含义 |
-|---|---|---|
-| `rl_base` | 是 | 状态输出前缀 |
-| `rl_model_path` | 是 | 绝对路径或相对 `rmcs_rl` share 目录的路径 |
-| `history_rate` | Optional; defaults to `policy_rate`. History samples advance at this rate. |
-| `flat_hold_interface` | Optional required bool input when configured; valid actions and feedback become zero while held. |
-| `policy_rate` | 是 | 策略频率，Hz；必须整除执行器频率 |
-| `history_length` | 是 | 历史帧数 |
-| `max_action_age` | 是 | 从提交观测算起的动作有效时长，秒 |
-| `enable_interface` | 是 | bool 使能接口 |
-| `reset_interface` | 是 | `std::size_t` 复位计数接口 |
-| `observation_frame_sequence_interface` | 否 | `std::size_t` 观测帧序号接口；非零新序号触发推理，0 清空会话，重复序号不重复提交 |
-| `observation_epoch_interface` | 否 | 观测会话计数；须同时配置帧序号，会话变化作废旧推理，下一有效帧重新填充历史 |
-| `expected_metadata.<key>` | 否 | 与模型元数据逐键比较，字符串必须完全相等，例如 `policy_hz: "50"` |
-| `observations.order` | 是 | 观测项顺序 |
-| `observations.<name>.*` | 是 | 观测源、类型及预处理，见下表 |
-| `actions.order` | 是 | 网络动作顺序 |
-| `actions.<name>.output` | 是 | 动作输出接口路径 |
-| `actions.<name>.scale` | 否 | 动作缩放，默认 `1.0` |
-| `actions.<name>.clip` | 否 | 缩放后动作的 `[lower, upper]` 范围 |
+指定远端主机时，在 `remote` 后传入主机名。
 
-YAML 浮点参数写成浮点字面量，如 `1.0`。元数据字符串保留引号，`"50"` 与 `"50.0"` 不相等。
+### 组件一览
 
-## 观测
+| 组件 | 用途 |
+|---|---|
+| `rmcs_rl::RlBridge` | 核心策略桥：读取观测、组装历史、推理并发布动作 |
+| `rmcs_rl::StateMirror` | 按 YAML 选择接口，以 ROS 消息发布关节、IMU、向量和诊断快照，供可视化与录制 |
+| `rmcs_rl::PipeFeedback` | 管道仿真反馈：通过 stdin/stdout 与外部仿真器逐步交换接口数据 |
 
-| `type` | 源接口 | 配置 |
-|---|---|---|
-| `scalar`，默认 | `double` | `source` |
-| `vector3` | `Eigen::Vector3d` 或 `BaseLink::DirectionVector` | `source` |
-| `array` | `std::vector<double>` | `source`、`size` |
-| `scalars` | 多个 `double` | `sources`，按列表顺序读取 |
-| `previous_action` | 桥内上一帧已发布动作 | 宽度等于动作数，无外部源 |
+典型组合：
 
-同一路径可由多个观测项复用。每项可设置 `select`、`precision`（`float64` 或 `float32`）、`source_clip`、`scale`、`clip`。处理顺序为精度舍入、源裁剪、缩放、输出裁剪；float32 项在运算阶段继续按 float32 舍入。未就绪、数组长度不匹配或选中值非有限时，该帧失效并清空会话历史。
+- **实车运行**：车型控制器 + `RlBridge`（可再挂 `StateMirror` 观察内部状态）
+- **sim2sim 验证**：`PipeFeedback` + 车型控制器 + `RlBridge`，执行器使用 `clock: stepped`，
+  由外部仿真器驱动每一步
 
-历史从旧到新排列；复位后的首帧填满全部历史槽。默认采样使用执行器相位 `update_count % lround(update_rate / policy_rate) == 0`，观测生产者需要在同一相位先于 bridge 更新。配置 `observation_frame_sequence_interface` 后，生产者按策略频率发布新序号，bridge 在新帧到达时提交推理；使能和控制权交接时可以立即发布首帧。序号 0 表示观测无效并清空会话。
+### 运行
 
-模型归一化和全局裁剪只读取元数据：`rmcs_obs_mean` / `rmcs_obs_std` 为逗号分隔的完整历史向量，`rmcs_obs_clip` 和 `rmcs_action_clip` 为可选正数。先归一化再裁剪观测，推理后再裁剪网络动作。车型导出的这些元数据应与训练时的预处理一致。
-
-模型可声明 `rmcs_observation_scales`，内容为逗号分隔的单帧尺度。bridge 启动时逐项核对 YAML 展开后的 scale，`tool/check_policy.py` 执行同一检查。它描述确定性特征缩放，独立于 `rmcs_obs_normalization`；遗漏或重复缩放会被拒绝。
-
-## 接口
-
-| 方向 | 路径 | 类型与语义 |
-|---|---|---|
-| 输入 | `/predefined/update_count` | `std::size_t`，执行器 tick |
-| 输入 | `/predefined/update_rate` | `double`，Hz |
-| 输入 | `/predefined/timestamp` | `std::chrono::steady_clock::time_point`，观测提交与动作年龄的执行器时间 |
-| 输入 | 配置的 `enable_interface` | `bool`，必选 |
-| 输入 | 配置的 `reset_interface` | `std::size_t`，主组件和 partner 均读取 |
-| 输入 | 配置的 `observation_frame_sequence_interface` | `std::size_t`，配置后必需，观测生产者先于 bridge 更新 |
-| 输入 | 配置的 `observation_epoch_interface` | `std::size_t`，配置后必需，会话变化时复位历史与旧推理 |
-| 输入 | 配置的观测源 | 见观测类型表 |
-| 输出 | `<action.output>` | `double`，`clip(raw × scale)`；失效为 NaN |
-| 输出 | `<action.output>/raw` | `double`，网络原始动作；失效为 NaN |
-| 输出 | `<rl_base>/valid` | `bool`，当前动作有效 |
-| 输出 | `<rl_base>/healthy` | `bool`，worker 健康；推理异常后闭锁至 reset 计数变化 |
-| 输出 | `<rl_base>/action_seq` | `std::size_t`，动作序号；复位时输出 0，之后的序号继续单调递增，不会与复位前重复 |
-| 输出 | `<rl_base>/policy_rate` | `double`，Hz |
-| 输出 | `<rl_base>/model_metadata` | `std::map<std::string, std::string>`，已加载模型的全部自定义元数据，启动时写入一次；控制器可在 `before_updating()` 中核对编译期常量 |
-| 输出 | `<rl_base>/observation` | `std::vector<double>`，最近提交 worker 的逐项预处理及历史拼接结果；若存在模型级归一化，由 worker 后续处理 |
-| 输出 | `<rl_base>/observation_sequence` | `std::size_t`，上述观测的提交序号；复位为 0 |
-
-动作 partner 依赖 reset 计数与配置的 flat hold，先于动作消费者执行。bridge 主组件依赖观测源，位于观测生产者之后。使能变化清空历史与动作；reset 计数变化还会清除推理异常闭锁。旧会话的推理结果不会跨 reset 发布。`previous_action` 使用缩放/裁剪后再除以 scale 的值，`/raw` 是缩放前的动作；有效的 flat hold 期间执行值与 `/raw` 均为 0。
-
-## YAML 示例
-
-下例需要提供与观测宽度、历史长度和动作数相符的模型及上游接口。
+在车型的 executor YAML 中加入组件，并填写对应参数节。全部参数及中文说明见
+[`config/executor.yaml`](config/executor.yaml)，可直接复制其中的条目再按车型修改：
 
 ```yaml
 rmcs_executor:
   ros__parameters:
     update_rate: 1000.0
     components:
+      # ...... 车型自身的控制组件
       - rmcs_rl::RlBridge -> rl_bridge
 
 rl_bridge:
   ros__parameters:
-    rl_base: /rl
-    rl_model_path: models/policy.onnx
-    policy_rate: 200.0
-    history_length: 8
-    max_action_age: 0.01
-    enable_interface: /controller/enable
-    reset_interface: /controller/reset_count
-    expected_metadata:
-      policy_hz: "200"
-    observations:
-      order: [command, gyro, previous_action]
-      command: {source: /controller/command, type: vector3, clip: [-10.0, 10.0]}
-      gyro: {source: /imu/gyro, type: vector3, scale: 0.5}
-      previous_action: {type: previous_action, clip: [-1.0, 1.0]}
-    actions:
-      order: [left, right]
-      left: {output: /rl/action/left, scale: 0.5}
-      right: {output: /rl/action/right, scale: 0.5}
+    rl_model_path: models/<车名>/V<代次>_<说明>.onnx
+    # ......
 ```
 
-## 状态镜像
+然后按 RMCS 的常规方式启动：
 
-`rmcs_rl::StateMirror` 按 YAML 选择的接口发布关节、IMU、向量与诊断快照；同一执行器周期内的消息共用一个时间戳。可选来源没有生产者时省略该项，`mirror/topics` 列出本周期实际发布的话题。组件中不出现车型相关的接口名。已有生产者但类型不符合用途的接口在启动时报错，不会在运行中抛异常。参数、传输、录制与 v1 回放兼容见 [状态镜像](docs/state_mirror.md)。
+```sh
+set-robot <配置名>
+launch-rmcs
+```
 
-## 保留的工具
+### 接入策略桥
 
-- `tool/simulation/wheel_leg_latency_bench.cpp` 保留，用于记录提交与首次取用时刻。
-- `rmcs_rl::PipeFeedback` 由正常执行器加载，取代旧 policy host；通用协议见 [管道反馈](docs/pipe_feedback.md)，轮腿示例为 `config/simulation/wheel-leg-pipe.yaml`。
-- `tool/check_policy.py` 检查部署 YAML 与 ONNX；模型与 `jump_policy.hpp` 由训练仓库的 `scripts/export_wheelbipe_port_onnx.py` 和 `scripts/generate_jump_policy_header.py` 按同一份合同生成。旧 export/prepare 工具已由这套流程取代。
-- `tool/install_rl_deps.sh` 保留；当前桥的中文排障说明见 `docs/troubleshooting.md`。
-- `models/` 与 `model_receipts/` 全部保留，包括 16001 保底模型；保留资产不等于新跳跃控制器选用它。
-- 旧 v1 接收端 `tool/visualization/wheel_leg_telemetry.py` 保留给旧客户端；新显示端使用 `tool/mirror/state_mirror_client.py` 与各自的车型适配层。
+车型控制器与 `RlBridge` 之间只通过接口交互：
 
-## 其他车型升级
+1. **提供观测**：控制器把策略需要的状态（关节位置速度、IMU、命令等）以 `double`、
+   `Eigen::Vector3d` 或 `std::vector<double>` 接口发布，在 YAML 的 `observations` 中按训练时的
+   顺序引用它们。
+2. **控制会话**：提供一个 `bool` 使能接口和一个 `std::size_t` 复位计数接口。使能切换或计数变化
+   时，桥会清空历史并作废尚未发布的推理结果。
+3. **消费动作**：桥把每个动作写到 YAML 指定的接口（缩放、裁剪后的值，另有 `/raw` 原始值），
+   并发布 `<rl_base>/valid`、`<rl_base>/healthy`。动作无效时输出 NaN，控制器应据此切换到
+   安全回退逻辑。
 
-其他车型分支升级子模块时，需要把 `<rl_base>/valid` 与 `/healthy` 的消费者从 `InputInterface<double>` 改为 `InputInterface<bool>`。动作只保留 value 与 `/raw` 两个输出，状态输出见上方接口表。
+观测生产者需要在桥之前更新；需要精确控制推理时刻的车型，可以通过帧序号接口由上游显式触发推理。
 
-The executor, policy and history rates must divide evenly: update_rate % policy_rate = 0,
-policy_rate % history_rate = 0, with 0 < history_rate <= policy_rate <= update_rate.
-Inference runs on every policy tick. History retains its prior stack until a full history period
-has elapsed. The previous-action feature selects the newest accepted action whose source
-observation was submitted at least one history period ago (zero after reset). Flat hold publishes
-and feeds back zero; transitions reset the session without clearing a worker failure latch.
+## 部署新策略
 
-## Offline policy check
+一个新策略从训练到上车的流程如下：
 
-Run `python3 tool/check_policy.py --config <bringup.yaml> [--component rl_bridge]
-[--model <candidate.onnx>] [--receipt <new.json>]` before deployment. It validates rate divisibility,
-observation widths and selection, float32 I/O shapes, exact metadata pins, normalization/clipping,
-and 256 CPU inference samples. It requires pyyaml, onnx, onnxruntime and numpy, with no ROS dependency.
-`check_policy.py` and `ObservationBuilder` use the same frame-width rules; changes to either must
-be reflected in the other. Relative model paths resolve against the package directory.
-Receipts identify artifacts with repository-relative names and SHA-256.
+1. **导出**：在训练仓库导出 ONNX，写入元数据（`policy_hz`、历史顺序、归一化、观测缩放等），
+   同时生成部署回执。
+2. **入库**：模型放到 `models/<车名>/V<代次>_<特色>.onnx`，回执放到
+   `model_receipts/<车名>/` 下同名的 `.deployment.json`，两者同一提交，旧版本保留不覆盖。
+3. **离线校验**：
 
-动作提交和有效期使用 `/predefined/timestamp`；执行器须在调用组件 `before_updating()` 之前发布有效的 `/predefined/update_rate`。管道仿真使用 `clock: stepped`，普通车辆使用缺省的 `realtime`。
+   ```sh
+   python3 tool/check_policy.py --config "$CONFIG" --model "$MODEL" \
+       --deployment-receipt "$DEPLOYMENT_RECEIPT"
+   ```
+
+   将 `CONFIG`、`MODEL` 和 `DEPLOYMENT_RECEIPT` 分别设为车型配置、ONNX 模型和已有部署回执的路径。
+   `--deployment-receipt` 验证回执格式、模型路径、SHA-256 和 ONNX 元数据；可选的 `--receipt`
+   用于向尚不存在的文件写入检查回执。`--component` 默认是 `rl_bridge`，省略 `--model` 时使用配置中的模型。
+
+   工具还检查频率整除关系、策略频率与模型 `policy_hz` 的一致性、观测宽度与选择、float32 输入输出形状、
+   元数据、归一化与裁剪，并运行 256 次 CPU 推理。只依赖 `pyyaml`、`onnx`、`onnxruntime`、`numpy`，无需 ROS。
+4. **仿真验证**：用 `PipeFeedback` 接入外部仿真器做 sim2sim 回放。
+5. **实车**：在车型配置中切换 `rl_model_path`，先低速、可急停条件下确认行为。
+
+## 项目架构
+
+### 文件排布
+
+- `src/rl_bridge.cpp`：`RlBridge` 组件，负责调度、会话管理与接口注册
+- `src/rl_bridge/`：配置解析、观测构建、历史缓冲、动作发布与动作延迟回溯
+- `src/policy/`：ONNX 模型加载、元数据校验与后台推理 worker
+- `src/mirror/`：`StateMirror` 组件
+- `src/simulation/`：`PipeFeedback` 组件
+- `tool/`：部署校验、延迟基准与可视化客户端
+- `config/executor.yaml`：全部组件的参数参考
+- `models/`、`model_receipts/`：已发布的策略模型与部署回执
+
+### 运行流程
+
+```mermaid
+flowchart LR
+    A["车型控制器<br/>观测接口"] --> B["RlBridge<br/>观测构建 / 历史帧"]
+    B -- "提交观测" --> C["PolicyWorker 线程<br/>ONNX Runtime CPU"]
+    C -- "推理结果" --> D["RlBridge 动作 partner<br/>有效期 / 代次检查"]
+    D --> E["动作接口<br/>valid / healthy"]
+    E --> F["车型控制器<br/>执行器控制"]
+```
+
+`RlBridge` 拆成两个在执行器中独立排序的组件：
+
+- **主组件**排在观测生产者之后。每个策略周期读取观测，依次做精度舍入、源裁剪、缩放和输出
+  裁剪，按历史采样周期推进历史，再尝试将完整历史提交给 worker。锁竞争时跳过本次推理提交，
+  仅在成功提交后记录观测序号与动作延迟。
+- **动作 partner** 排在动作消费者之前。每个执行器周期取回最新推理结果，检查会话代次、动作年龄、
+  worker 健康和数值有限性，合格才发布，否则输出 NaN 与 `valid = false`。
+
+推理本身在 `PolicyWorker` 的独立线程中进行，`try_submit` 和 `try_take` 获取锁失败时直接返回。
+会话失效与复位仍通过互斥锁同步。
+
+### 时序与安全设计
+
+- **频率对齐**：执行器、策略与历史频率必须逐级整除，存在 `policy_hz` 元数据时必须与 `policy_rate`
+  一致；默认在执行器相位
+  `update_count % (update_rate / policy_rate) == 0` 时采样。
+- **会话代次**：使能切换、复位、帧序号归零或观测失效都会递增代次，旧代次的推理结果即使稍后
+  返回也不会被发布。
+- **动作有效期**：动作年龄从观测提交时刻起算，超过 `max_action_age` 即失效，避免推理卡顿时
+  沿用陈旧动作。
+- **故障闭锁**：推理异常后 `healthy` 置假并闭锁，直到复位计数变化才恢复。
+- **上一帧动作**：`previous_action` 观测按历史周期回溯已发布的动作，与训练时的动作反馈语义一致。
+
+## 工具
+
+| 工具 | 用途 |
+|---|---|
+| `tool/check_policy.py` | 部署前离线校验 YAML、ONNX 与回执 |
+| `tool/install_rl_deps.sh` | 在本机或远端安装 ONNX Runtime 运行库 |
+| `tool/simulation/wheel_leg_latency_bench.cpp` | 测量观测提交到首次取用动作的推理延迟，构建为 `wheel_leg_latency_bench` |
+| `tool/mirror/state_mirror_client.py` | `StateMirror` 的只读 Foxglove 客户端与录制回放 |
+| `tool/visualization/wheel_leg_telemetry.py` | 旧版轮腿遥测客户端，保留给旧显示端 |
+
+## 已发布模型
+
+| 车型 | 目录 | 说明 |
+|---|---|---|
+| 轮腿 | `models/wheel_leg/` | V28、V31 系列策略，每个模型在 `model_receipts/wheel_leg/` 中有对应回执 |
+| 变形步兵 | `models/deformable/` | SPS 与 Transformer 系列策略 |
+
+## 参与开发
+
+- 分支、提交、PR 与目录规范见 [`AGENTS.md`](AGENTS.md)，人工与 AI 贡献者同样适用。
+- 新增或修改参数时同步更新 `config/executor.yaml` 的中文注释与 `tool/check_policy.py`。
+- 提交前确保构建无新 warning，并用 `.clang-format` 格式化改动文件。
+
+## 许可证
+
+[MIT](LICENSE)
