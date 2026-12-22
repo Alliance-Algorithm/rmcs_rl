@@ -26,6 +26,7 @@ rl_bridge:
     rl_model_path: models/<车名>/V<代次>_<说明>.onnx
 
     # 策略推理频率（Hz）；必须整除 update_rate，且 >= history_rate
+    # 模型若声明 policy_hz，必须与此值一致
     policy_rate: 50.0
 
     # 历史帧推进频率（Hz）；可选，缺省等于 policy_rate
