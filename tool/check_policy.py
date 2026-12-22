@@ -85,6 +85,15 @@ def check_metadata(model, block):
     import numpy as np
     metadata = {entry.key: entry.value for entry in model.metadata_props}
     errors = []
+    if 'policy_hz' in metadata:
+        try:
+            policy_hz = float(metadata['policy_hz'])
+            if (SCALE_TOKEN.fullmatch(metadata['policy_hz']) is None
+                    or not math.isfinite(policy_hz) or policy_hz <= 0
+                    or policy_hz != block['policy_rate']):
+                raise ValueError()
+        except (ValueError, TypeError):
+            errors.append('model policy_hz does not match policy_rate')
     if 'rmcs_observation_scales' in metadata:
         try:
             tokens = metadata['rmcs_observation_scales'].split(',')
