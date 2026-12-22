@@ -205,10 +205,12 @@ private:
             history_.append(frame_);
             last_history_tick_ = tick;
         }
+        if (!worker_.try_submit(
+                history_.values(), observation_sequence_ + 1, generation_, *timestamp_))
+            return;
         action_delay_.mark_submission(++observation_sequence_, tick);
         std::ranges::copy(history_.values(), observation_values_->begin());
         *submitted_sequence_ = observation_sequence_;
-        worker_.submit(history_.values(), observation_sequence_, generation_, *timestamp_);
     }
 
     void receive_result() {

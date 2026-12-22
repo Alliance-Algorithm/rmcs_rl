@@ -34,13 +34,15 @@ int main(int argc, char** argv) {
         using Clock = rmcs_rl::PolicyWorker::Clock;
         const auto start = Clock::now();
         auto tick = start;
-        std::uint64_t sequence = 0, received = 0;
+        std::uint64_t sequence = 0, received = 0, attempted = 0;
         constexpr double hz = 50.;
         auto next_submit = start;
         while (Clock::now() - start < std::chrono::duration<double>{seconds}) {
             const auto now = Clock::now();
             if (now >= next_submit) {
-                worker.submit(observation, ++sequence, 1, rmcs_rl::PolicyWorker::Clock::now());
+                ++attempted;
+                if (worker.try_submit(observation, sequence + 1, 1, Clock::now()))
+                    ++sequence;
                 next_submit += std::chrono::microseconds{static_cast<long>(1e6 / hz)};
             }
             if (worker.try_take(result)) {
@@ -54,10 +56,10 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_until(tick);
         }
         stream.flush();
-        if (!stream || !worker.healthy() || received < sequence * .9)
+        if (!stream || !worker.healthy() || received < attempted * .9)
             throw std::runtime_error("Benchmark failed: write, worker health or result coverage");
         std::cerr << "Host-only ONNX worker benchmark, no hardware or PD: submitted=" << sequence
-                  << " received=" << received << '\n';
+                  << " received=" << received << " attempted=" << attempted << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
