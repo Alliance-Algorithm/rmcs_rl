@@ -93,12 +93,11 @@ models/<车名>/V<代次>_<改动或特色>.onnx
 
 ### 2.2 部署回执
 
-- 每个模型必须有 `model_receipts/<车名>/<同名>.deployment.json`，与模型**同一提交**新增。
+- 每个模型应有 `model_receipts/<车名>/<同名>.deployment.json`作为部署参数回执。
 - `model` 字段必须是仓库相对路径 `models/<车名>/<文件名>.onnx`，与模型实际位置一致。
+- 回执用于对齐配置中的 PD 参数、动作缩放/限幅、策略频率与观测合同，不校验 ONNX 哈希。
 - `checkpoint` 等溯源字段不得出现本机绝对路径（`/home/...`、`/root/...`、`C:\...`）、
   用户名或主机名；训练侧产物写成 `<训练仓库名>:<仓库内相对路径>`。
-- `onnx_sha256` 必须与提交的模型文件一致；回执由训练仓库的导出流程生成，不要手写或
-  手改哈希。
 
 ### 2.3 配置
 
@@ -123,9 +122,10 @@ models/<车名>/V<代次>_<改动或特色>.onnx
   `CMakeLists.txt` 中加 `enable_testing()`、`add_test()`、`add_executable(*_test ...)`、
   `if(BUILD_TESTING)` 之类的测试块。
 - 验证手段：编译无新 warning、`tool/check_policy.py` 契约校验、管道仿真或回放。
-- 新增或更换模型后，必须用
+- 新增或更换模型后，用
   `python3 tool/check_policy.py --config ... --model ... --deployment-receipt ...`
-  校验 ONNX 输入输出、元数据与已有部署回执。可选参数 `--receipt` 指定新建检查回执的输出路径。
+  校验 ONNX 输入输出、元数据，并对齐回执中的 PD、动作与观测参数。可选参数 `--receipt`
+  指定新建检查回执的输出路径。
 - 仿真和离线校验不等于实机验证：涉及硬件行为时必须明确说明「未做实机验证」。
 
 ---

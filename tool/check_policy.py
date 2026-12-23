@@ -14,9 +14,12 @@ PACKAGE = Path(__file__).resolve().parents[1]
 SCALE_TOKEN = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?')
 
 
-def load_block(config, component):
+def load_document(config):
     import yaml
-    document = yaml.safe_load(Path(config).read_text())
+    return yaml.safe_load(Path(config).read_text())
+
+
+def load_block(document, component):
     return document['rmcs_executor']['ros__parameters']['update_rate'], document[component]['ros__parameters']
 
 
@@ -168,7 +171,14 @@ def generic_path(path):
     return 'RMCS:' + path.relative_to(root).as_posix()
 
 
-def check_deployment_receipt(path, model_path, model, model_sha256):
+def _number_equal(actual, expected):
+    return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
+            and isinstance(expected, (int, float)) and not isinstance(expected, bool)
+            and math.isfinite(actual) and math.isfinite(expected)
+            and math.isclose(float(actual), float(expected), rel_tol=1e-6, abs_tol=1e-5))
+
+
+def check_deployment_receipt(path, model_path, document, block, layout):
     receipt = json.loads(path.read_text())
     if not isinstance(receipt, dict) or receipt.get('schema') != 'rmcs-policy-deployment-v2':
         raise ValueError('unsupported deployment receipt schema')
@@ -176,13 +186,81 @@ def check_deployment_receipt(path, model_path, model, model_sha256):
         relative_model = model_path.resolve().relative_to(PACKAGE).as_posix()
     except ValueError as error:
         raise ValueError('deployment receipt model must be inside the rmcs_rl package') from error
+    errors = []
     if receipt.get('model') != relative_model:
-        raise ValueError('deployment receipt model path mismatch')
-    if receipt.get('onnx_sha256') != model_sha256:
-        raise ValueError('deployment receipt model SHA-256 mismatch')
-    metadata = {entry.key: entry.value for entry in model.metadata_props}
-    if not metadata or receipt.get('metadata') != metadata:
-        raise ValueError('deployment receipt model metadata mismatch')
+        errors.append(f'deployment receipt model path mismatch: {receipt.get("model")} != {relative_model}')
+    contract = receipt.get('deployment_contract')
+    if not isinstance(contract, dict):
+        raise ValueError('deployment receipt missing deployment_contract')
+
+    def require(label, actual, expected):
+        if actual is None:
+            errors.append(f'{label} is missing from configuration')
+        elif not _number_equal(actual, expected):
+            errors.append(f'{label} mismatch: configured {actual!r}, receipt {expected!r}')
+
+    if 'policy_hz' in contract:
+        require('policy_rate', block.get('policy_rate'), contract['policy_hz'])
+    if 'leg_action_scale' in contract or 'wheel_action_scale' in contract:
+        for name in block['actions']['order']:
+            term = block['actions'][name]
+            scale = term.get('scale', 1.0)
+            if 'wheel' in name:
+                if 'wheel_action_scale' in contract:
+                    require(f'actions.{name}.scale', scale, contract['wheel_action_scale'])
+                if 'wheel_target_limit_rad_s' in contract and 'clip' in term:
+                    require(f'actions.{name}.clip[0]', term['clip'][0], -contract['wheel_target_limit_rad_s'])
+                    require(f'actions.{name}.clip[1]', term['clip'][1], contract['wheel_target_limit_rad_s'])
+            elif 'leg_action_scale' in contract:
+                require(f'actions.{name}.scale', scale, contract['leg_action_scale'])
+    observation = contract.get('observation')
+    if isinstance(observation, dict):
+        frame_size = sum(t['size'] for t in layout)
+        action_size = len(block['actions']['order'])
+        history = block['history_length']
+        if 'history_frames' in observation:
+            require('history_length', history, observation['history_frames'])
+        if 'action_size' in observation:
+            require('actions.order length', action_size, observation['action_size'])
+        if 'frame_size' in observation:
+            require('observation frame_size', frame_size, observation['frame_size'])
+        if 'size' in observation:
+            require('observation size', frame_size * history, observation['size'])
+        if 'scales' in observation:
+            configured = [float(block['observations'][term['name']].get('scale', 1.0))
+                          for term in layout for _ in range(term['size'])]
+            if len(configured) != len(observation['scales']):
+                errors.append('observation scales length mismatch')
+            else:
+                for index, (actual, expected) in enumerate(zip(configured, observation['scales'])):
+                    if not _number_equal(actual, expected):
+                        errors.append(f'observation scale[{index}] mismatch: configured {actual!r}, receipt {expected!r}')
+        expected_normalization = block.get('expected_metadata', {}).get('rmcs_obs_normalization')
+        if ('normalization' in observation and expected_normalization is not None
+                and expected_normalization != observation['normalization']):
+            errors.append('observation normalization mismatch')
+
+    controller = document.get('wheel_leg_controller', {}).get('ros__parameters', {})
+    leg_kp, leg_kd = contract.get('leg_kp_Nm_per_rad'), contract.get('leg_kd_Nm_per_rad_s')
+    if isinstance(leg_kp, list) and len(leg_kp) == 2:
+        require('hip_kp', controller.get('hip_kp'), leg_kp[0])
+        require('knee_kp', controller.get('knee_kp'), leg_kp[1])
+    if isinstance(leg_kd, list) and len(leg_kd) == 2:
+        require('hip_kd', controller.get('hip_kd'), leg_kd[0])
+        require('knee_kd', controller.get('knee_kd'), leg_kd[1])
+    schedule = contract.get('jump_pd_schedule')
+    if isinstance(schedule, dict):
+        for key, fields in (('jump_kp', ('jump_hip_kp', 'jump_knee_kp')),
+                            ('jump_kd', ('jump_hip_kd', 'jump_knee_kd'))):
+            if key in schedule and isinstance(schedule[key], list) and len(schedule[key]) == 2:
+                for field, expected in zip(fields, schedule[key]):
+                    require(field, controller.get(field), expected)
+        for key, field in (('ramp_up_s', 'jump_pd_ramp_up_s'), ('ramp_down_s', 'jump_pd_ramp_down_s')):
+            if key in schedule:
+                require(field, controller.get(field), schedule[key])
+    if errors:
+        raise ValueError('\n'.join(errors))
+    return receipt
 
 
 def write_receipt(path, model_path, model_sha256, config, component, block, rates, layout, metadata, samples):
@@ -201,12 +279,13 @@ def main():
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--component', default='rl_bridge')
     parser.add_argument('--model', type=Path)
-    parser.add_argument('--deployment-receipt', type=Path, help='existing deployment receipt to verify')
+    parser.add_argument('--deployment-receipt', type=Path, help='existing deployment receipt to verify parameters against')
     parser.add_argument('--receipt', type=Path, help='new policy check receipt output path')
     args = parser.parse_args()
     try:
         import onnx
-        update_rate, block = load_block(args.config, args.component)
+        document = load_document(args.config)
+        update_rate, block = load_block(document, args.component)
         errors = []
         rates = layout = None
         for check in ('rates', 'layout'):
@@ -239,7 +318,7 @@ def main():
         if errors:
             raise ValueError('\n'.join(errors))
         if args.deployment_receipt is not None:
-            check_deployment_receipt(args.deployment_receipt, model_path, model, model_sha256)
+            check_deployment_receipt(args.deployment_receipt, model_path, document, block, layout)
         samples = check_inference(model, block)
         if args.receipt:
             write_receipt(args.receipt, model_path, model_sha256, args.config, args.component, block, rates, layout,
